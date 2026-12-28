@@ -209,6 +209,37 @@ describe('app.handleRequest', () => {
     })
   }
 
+  const unsentFailures = [
+    ['ctx.onerror rejects before headers have been sent', async () => {
+      throw new Error('handler failure')
+    }, 'socket hang up'],
+    ['ctx.onerror sends headers and then rejects', async function () {
+      this.res.flushHeaders()
+      await setImmediate()
+      throw new Error('handler failure')
+    }, 'aborted']
+  ]
+
+  for (const [name, onerror, message] of unsentFailures) {
+    it(`closes the connection when ${name}`, async () => {
+      const app = new Koa()
+      app.context.onerror = async function (err) {
+        if (err != null) await onerror.call(this)
+      }
+      app.use(() => { throw new Error('early failure') })
+      const handle = app.callback()
+      let handled
+
+      await assert.rejects(
+        request((req, res) => {
+          handled = assert.rejects(handle(req, res), { message: 'handler failure' })
+        }).get('/').timeout({ deadline: 5000 }),
+        { message }
+      )
+      await handled
+    })
+  }
+
   it('passes the original rejection to a custom context error handler', async () => {
     const app = new Koa()
     const failure = { status: 422, message: 'invalid input' }
